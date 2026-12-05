@@ -23,7 +23,7 @@ except Exception:  # ha nincs, a kulcs a beállításfájlba kerül
     keyring = None
 
 APP_NAME = "Hullamhossz"
-VERSION = "0.1"
+VERSION = "0.2"
 UA = "Mozilla/5.0 (Windows NT 10.0) Hullamhossz"
 DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / APP_NAME
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -302,6 +302,7 @@ class Api:
                 "theme": settings.get("theme", "aurora"),
                 "enabled": settings.get("enabled", ["di", "radiotunes", "zenradio", "classicalradio"]),
                 "volume": settings.get("volume", 0.8),
+                "layout": settings.get("layout", "grid"),
             },
             "hasKey": bool(self._get_key()),
             "channels": read_json("csatornak.json", []),
@@ -444,7 +445,12 @@ class Api:
                     track = item.get("track") or {}
                     artist = track.get("display_artist") or ""
                     title = track.get("display_title") or ""
-                    result[f"{net_id}:{item['channel_id']}"] = {"artist": artist, "title": title}
+                    result[f"{net_id}:{item['channel_id']}"] = {
+                        "artist": artist,
+                        "title": title,
+                        "duration": track.get("duration") or 0,
+                        "start": track.get("start_time") or item.get("start_time") or "",
+                    }
                 except Exception:
                     continue
         return result

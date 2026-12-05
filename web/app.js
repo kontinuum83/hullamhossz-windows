@@ -25,6 +25,9 @@ const ICON = {
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
   vol: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16 9a4 4 0 0 1 0 6"/></svg>',
   tv: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M8 3l4 3 4-3"/></svg>',
+  gridIcon: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>',
+  listIcon: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="4" rx="1.5"/><rect x="4" y="11" width="16" height="4" rx="1.5"/><rect x="4" y="17" width="16" height="3" rx="1.5"/></svg>',
+  grip: '<svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></svg>',
 };
 
 const PALETTES = [
@@ -52,7 +55,7 @@ let api = null;
 const S = {
   view: "radios",
   networks: [],
-  settings: { theme: "aurora", enabled: ["di", "radiotunes", "zenradio", "classicalradio"], volume: 0.8 },
+  settings: { theme: "aurora", enabled: ["di", "radiotunes", "zenradio", "classicalradio"], volume: 0.8, layout: "grid" },
   hasKey: false,
   channels: [],
   catalog: [],
@@ -110,6 +113,50 @@ function nowFor(c) {
   const np = S.nowPlaying[keyOf(c)];
   if (np && (np.artist || np.title)) return [np.artist, np.title].filter(Boolean).join(" – ");
   return c.info || c.group || (c.kind === "video" ? "Videó" : "Rádió");
+}
+// Időszámláló: hol tart a szám, mennyi van hátra.
+function fmt(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
+function progressOf(info) {
+  if (!info || !info.startMs) return null;
+  const elapsed = (Date.now() - info.startMs) / 1000;
+  if (!info.duration) return { elapsed, duration: 0, ratio: 0 };
+  const e = Math.min(Math.max(elapsed, 0), info.duration);
+  return { elapsed: e, duration: info.duration, ratio: e / info.duration };
+}
+function progressText(p, long) {
+  if (!p) return "";
+  if (!p.duration) return `${fmt(p.elapsed)} óta szól`;
+  const rest = fmt(p.duration - p.elapsed);
+  return long ? `${fmt(p.elapsed)} / ${fmt(p.duration)} · még ${rest}` : `${fmt(p.elapsed)} / ${fmt(p.duration)}`;
+}
+function normalizeNow(map) {
+  for (const k in map || {}) {
+    const np = map[k];
+    np.startMs = np.start ? Date.parse(np.start) || 0 : 0;
+  }
+  return map || {};
+}
+function tick() {
+  const cur = S.current && S.current.kind === "audio" ? progressOf(S.track) : null;
+  document.querySelectorAll("[data-prog=current]").forEach((el) => {
+    const bar = el.querySelector("i");
+    if (bar) bar.style.width = cur && cur.duration ? (cur.ratio * 100).toFixed(1) + "%" : "0%";
+    el.hidden = !cur;
+  });
+  document.querySelectorAll("[data-ptext=current]").forEach((el) => {
+    el.textContent = progressText(cur, el.dataset.long === "1");
+  });
+  document.querySelectorAll("[data-np]").forEach((el) => {
+    const p = progressOf(S.nowPlaying[el.dataset.np]);
+    const bar = el.querySelector("i");
+    if (bar) bar.style.width = p && p.duration ? (p.ratio * 100).toFixed(1) + "%" : "0%";
+    const holder = el.closest("[data-drag]");
+    const txt = holder ? holder.querySelector("[data-nptext]") : null;
+    if (txt) txt.textContent = p && p.duration ? "még " + fmt(p.duration - p.elapsed) : "";
+  });
 }
 function greeting() {
   const h = new Date().getHours();
@@ -194,6 +241,7 @@ audio.addEventListener("error", () => {
 });
 
 let hls = null;
+let dragKey = null;
 function openVideo(url, ch) {
   const v = $("#video");
   $("#vp-title").textContent = ch.name;
@@ -222,12 +270,12 @@ function closeVideo() {
 async function pollTrack() {
   const ch = S.current;
   if (!ch || ch.kind !== "audio") return;
-  let artist = "", title = "";
+  let artist = "", title = "", startMs = 0, duration = 0;
   if (ch.network) {
-    const map = await api.now_playing([ch.network]);
-    Object.assign(S.nowPlaying, map || {});
-    const np = (map || {})[keyOf(ch)];
-    if (np) { artist = np.artist || ""; title = np.title || ""; }
+    const map = normalizeNow(await api.now_playing([ch.network]));
+    Object.assign(S.nowPlaying, map);
+    const np = map[keyOf(ch)];
+    if (np) { artist = np.artist || ""; title = np.title || ""; startMs = np.startMs; duration = np.duration || 0; }
   } else {
     const raw = (await api.icy_title()) || "";
     const parts = raw.split(" - ");
@@ -235,10 +283,15 @@ async function pollTrack() {
     else title = raw;
   }
   if (S.current !== ch) return;
-  if ((artist || title) && (artist !== S.track.artist || title !== S.track.title)) setTrack(artist, title);
+  if ((artist || title) && (artist !== S.track.artist || title !== S.track.title)) {
+    setTrack(artist, title, startMs || Date.now(), duration);
+  } else if (startMs && S.track.startMs !== startMs) {
+    S.track.startMs = startMs;
+    S.track.duration = duration;
+  }
 }
-async function setTrack(artist, title) {
-  S.track = { artist, title };
+async function setTrack(artist, title, startMs, duration) {
+  S.track = { artist, title, startMs: startMs || Date.now(), duration: duration || 0 };
   S.lookup = null;
   S.history.unshift({ artist, title, channel: S.current ? S.current.name : "", time: new Date().toLocaleTimeString("hu-HU", { hour: "2-digit", minute: "2-digit" }) });
   S.history = S.history.slice(0, 30);
@@ -305,9 +358,12 @@ function renderPlayer() {
       <div class="p-text"><b class="selectable track-text">${esc(title)}</b>${sub}</div>
     </div>
     <div class="p-mid">
-      <button class="icon-btn" data-act="prev" aria-label="Előző csatorna">${ICON.prev}</button>
-      <button class="playbtn" data-act="toggle" aria-label="${S.playing ? "Szünet" : "Lejátszás"}">${S.buffering && !S.playing ? '<div class="spin"></div>' : S.playing ? ICON.pause : ICON.play}</button>
-      <button class="icon-btn" data-act="next" aria-label="Következő csatorna">${ICON.next}</button>
+      <div class="p-ctrl">
+        <button class="icon-btn" data-act="prev" aria-label="Előző csatorna">${ICON.prev}</button>
+        <button class="playbtn" data-act="toggle" aria-label="${S.playing ? "Szünet" : "Lejátszás"}">${S.buffering && !S.playing ? '<div class="spin"></div>' : S.playing ? ICON.pause : ICON.play}</button>
+        <button class="icon-btn" data-act="next" aria-label="Következő csatorna">${ICON.next}</button>
+      </div>
+      <div class="p-time"><div class="prog" data-prog="current"><i></i></div><span data-ptext="current" data-long="1"></span></div>
     </div>
     <div class="p-right">
       ${hasTrack() ? `<button class="amsmall" data-act="am">${ICON.music}Apple Music</button>
@@ -345,6 +401,7 @@ function renderNow() {
         <div class="np-title selectable track-text">${esc(S.track.title || ch.name)}</div>
         ${S.track.artist ? `<div class="np-artist selectable track-text">${esc(S.track.artist)}</div>` : ""}
         ${lk && lk.album ? `<div class="np-meta">${esc(lk.album)}${lk.year ? " · " + esc(lk.year) : ""}</div>` : ""}
+        <div class="np-time"><div class="prog big" data-prog="current"><i></i></div><span data-ptext="current" data-long="1"></span></div>
         ${S.error ? `<p class="err">${esc(S.error)}</p>` : ""}
         ${hasTrack() ? `
           <button class="ambig" data-act="am"><span class="ic">${ICON.music}</span>
@@ -378,8 +435,14 @@ function renderNow() {
 // ---------------------------------------------------------------------------
 function viewRadios() {
   const list = radios();
+  const layout = S.settings.layout === "list" ? "list" : "grid";
   let html = `<div class="vhead"><div><div class="sub">${greeting()} · ${list.length} csatorna</div><h1>Rádióim</h1></div>
-    <div class="row"><button class="pill glass" data-act="goto" data-view="browse">${ICON.search}Mind a 200+</button></div></div>`;
+    <div class="row">
+      <div class="seg glass" role="group" aria-label="Nézet">
+        <button class="${layout === "grid" ? "on" : ""}" data-act="layout" data-layout="grid" aria-label="Kártyák">${ICON.gridIcon}</button>
+        <button class="${layout === "list" ? "on" : ""}" data-act="layout" data-layout="list" aria-label="Sávok">${ICON.listIcon}</button>
+      </div>
+      <button class="pill glass" data-act="goto" data-view="browse">${ICON.search}Mind a 200+</button></div></div>`;
   if (!list.length) {
     html += `<div class="empty glass"><h2>Válogasd össze a rádióidat</h2>
       <p>${S.hasKey ? "Böngészd a DI.FM-hálózat csatornáit, vagy töltsd be a fiókodban csillaggal jelölt kedvenceket." : "Add meg a DI.FM kulcsodat a Beállításokban, és mind a 200+ csatorna elérhető lesz. Saját linkeket is importálhatsz."}</p>
@@ -388,14 +451,33 @@ function viewRadios() {
       <button class="pill glass" data-act="importfile">Importálás fájlból</button></div></div>`;
     return html;
   }
-  html += `<div class="grid">${list.map((c) => {
-    const cur = S.current && keyOf(S.current) === keyOf(c);
-    return `<div class="card glass ${cur ? "current" : ""}" data-act="play" data-key="${esc(keyOf(c))}">
-      ${artHTML(c, cur ? `<div class="eq ${S.playing ? "on" : ""}"><i></i><i></i><i></i></div>` : "")}
-      <button class="x" data-act="remove" data-key="${esc(keyOf(c))}" aria-label="Eltávolítás a Rádióim közül">${ICON.x}</button>
-      <div class="cname">${esc(c.name)}</div><div class="cnow">${esc(nowFor(c))}</div></div>`;
-  }).join("")}
-    <button class="addcard" data-act="goto" data-view="browse">${ICON.plus}Csatorna hozzáadása</button></div>`;
+  const eq = (cur) => (cur ? `<div class="eq ${S.playing ? "on" : ""}"><i></i><i></i><i></i></div>` : "");
+  if (layout === "grid") {
+    html += `<div class="grid" id="dragzone">${list.map((c) => {
+      const k = esc(keyOf(c));
+      const cur = S.current && keyOf(S.current) === keyOf(c);
+      return `<div class="card glass ${cur ? "current" : ""}" draggable="true" data-drag data-act="play" data-key="${k}">
+        ${artHTML(c, eq(cur))}
+        <button class="x" data-act="remove" data-key="${k}" aria-label="Eltávolítás a Rádióim közül">${ICON.x}</button>
+        <div class="cname">${esc(c.name)}</div><div class="cnow">${esc(nowFor(c))}</div>
+        <div class="prog thin" ${cur ? 'data-prog="current"' : c.network ? `data-np="${k}"` : ""}><i></i></div></div>`;
+    }).join("")}
+      <button class="addcard" data-act="goto" data-view="browse">${ICON.plus}Csatorna hozzáadása</button></div>`;
+  } else {
+    html += `<div class="bars" id="dragzone">${list.map((c) => {
+      const k = esc(keyOf(c));
+      const cur = S.current && keyOf(S.current) === keyOf(c);
+      return `<div class="bar glass ${cur ? "current" : ""}" draggable="true" data-drag data-act="play" data-key="${k}">
+        <span class="grip" aria-hidden="true">${ICON.grip}</span>
+        <div class="thumb" style="${artBg(c.name)}">${c.logoURL ? `<img src="${esc(c.logoURL)}" alt="" onerror="this.remove()">` : ""}${eq(cur)}</div>
+        <div class="t"><b>${esc(c.name)}</b><span>${esc(nowFor(c))}</span>
+          <div class="prog thin" ${cur ? 'data-prog="current"' : c.network ? `data-np="${k}"` : ""}><i></i></div></div>
+        <span class="bar-time" ${cur ? 'data-ptext="current"' : "data-nptext"}></span>
+        <button class="round" data-act="remove" data-key="${k}" aria-label="Eltávolítás a Rádióim közül">${ICON.x}</button></div>`;
+    }).join("")}</div>
+      <button class="addcard" style="margin-top:12px;min-height:56px;width:100%" data-act="goto" data-view="browse">${ICON.plus}Csatorna hozzáadása</button>`;
+  }
+  html += `<p class="hint" style="margin-top:14px">Tipp: a csatornákat egérrel megfogva, húzással rendezheted sorba.</p>`;
   return html;
 }
 
@@ -523,7 +605,9 @@ function viewSettings() {
 
 const VIEWS = { radios: viewRadios, browse: viewBrowse, video: viewVideo, m3: viewM3, tracks: viewTracks, settings: viewSettings };
 function renderView() {
+  if (dragKey && S.view === "radios") return; // húzás közben ne rajzoljuk újra
   $("#main").innerHTML = VIEWS[S.view]();
+  tick();
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === S.view));
   document.body.classList.toggle("m3view", S.view === "m3");
 }
@@ -587,8 +671,8 @@ function addImported(list) {
 }
 async function refreshNowPlaying() {
   if (!S.hasKey) return;
-  const map = await api.now_playing(S.settings.enabled);
-  Object.assign(S.nowPlaying, map || {});
+  const map = normalizeNow(await api.now_playing(S.settings.enabled));
+  Object.assign(S.nowPlaying, map);
   if (S.view === "radios") renderView();
   else if (S.view === "browse") { const l = $("#blist"); if (l) l.innerHTML = browseRows(); }
   renderNow();
@@ -699,6 +783,7 @@ async function handleAction(el, e) {
     case "m3live": api.open_window("https://nemzetiarchivum.hu/m3", "M3 – élő adás és műsorújság"); break;
     case "m3open": api.open_window(el.dataset.url, el.dataset.title || "M3"); break;
     case "m3filter": S.m3Filter = el.dataset.f; renderView(); break;
+    case "layout": S.settings.layout = el.dataset.layout; api.save_settings({ layout: S.settings.layout }); renderView(); break;
   }
 }
 
@@ -751,6 +836,43 @@ function wire() {
     ctx.style.left = Math.min(e.clientX, innerWidth - w) + "px";
     ctx.style.top = Math.min(e.clientY, innerHeight - h) + "px";
   });
+  // Rádióim átrendezése egérrel húzva
+  document.addEventListener("dragstart", (e) => {
+    const item = e.target.closest && e.target.closest("[data-drag]");
+    if (!item) return;
+    dragKey = item.dataset.key;
+    item.classList.add("dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", dragKey);
+  });
+  document.addEventListener("dragover", (e) => {
+    if (!dragKey) return;
+    e.preventDefault();
+    const over = e.target.closest && e.target.closest("[data-drag]");
+    const dragging = document.querySelector(".dragging");
+    if (!over || !dragging || over === dragging) return;
+    const r = over.getBoundingClientRect();
+    const zone = over.parentElement;
+    const after = zone.classList.contains("grid") ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+    zone.insertBefore(dragging, after ? over.nextSibling : over);
+  });
+  document.addEventListener("drop", (e) => { if (dragKey) e.preventDefault(); });
+  document.addEventListener("dragend", () => {
+    if (!dragKey) return;
+    const order = [...document.querySelectorAll("#dragzone [data-drag]")].map((el) => el.dataset.key);
+    const dragging = document.querySelector(".dragging");
+    if (dragging) dragging.classList.remove("dragging");
+    dragKey = null;
+    const byKey = new Map(radios().map((c) => [keyOf(c), c]));
+    const sorted = order.map((k) => byKey.get(k)).filter(Boolean);
+    if (sorted.length === byKey.size) {
+      S.channels = [...sorted, ...videos()];
+      save();
+      if (S.list.length && S.current && S.current.kind === "audio") S.list = radios();
+    }
+    renderView();
+  });
+
   document.addEventListener("keydown", (e) => {
     if (e.target.matches("input, textarea")) return;
     if (e.code === "Space") { e.preventDefault(); togglePlay(); }
@@ -796,6 +918,7 @@ async function init(apiObj) {
   refreshNowPlaying();
   setInterval(pollTrack, 10000);
   setInterval(refreshNowPlaying, 30000);
+  setInterval(tick, 1000);
 }
 window.addEventListener("pywebviewready", () => init(window.pywebview.api));
 // Böngészőben megnyitva (tesztelés): a mock.js ad próbaadatokat.
