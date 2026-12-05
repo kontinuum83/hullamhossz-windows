@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hullámhossz</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="theme-aurora">
+<div id="bg" aria-hidden="true">
+  <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+  <img id="bgimg" alt="">
+</div>
+
+<div class="app">
+  <aside class="side glass">
+    <div class="brand">
+      <img src="icon.png" alt="">
+      <div><b>Hullámhossz</b><span id="ver">v0.1</span></div>
+    </div>
+    <nav id="nav">
+      <button data-view="radios" class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>Rádióim</button>
+      <button data-view="browse"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Összes csatorna</button>
+      <button data-view="video"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M10 10v5l4-2.5z"/></svg>Videó</button>
+      <button data-view="m3"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M11 5v14M15 5v14"/></svg>M3</button>
+      <button data-view="tracks"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>Kedvenc számok</button>
+      <button data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Beállítások</button>
+    </nav>
+    <div class="side-foot">Egyszerre csak egy eszközön szólhat a DI.FM-fiókod.</div>
+  </aside>
+
+  <main id="main"></main>
+</div>
+
+<section id="nowpanel" class="nowpanel" hidden></section>
+
+<section id="videopanel" class="videopanel" hidden>
+  <div class="vp-head">
+    <button class="icon-btn glass" data-close-video aria-label="Bezárás"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+    <b id="vp-title"></b>
+  </div>
+  <video id="video" controls playsinline></video>
+  <div id="vp-error" class="err"></div>
+</section>
+
+<footer id="player" class="player glass" hidden></footer>
+
+<div id="ctx" class="ctx glass" hidden></div>
+<div id="modal" class="modal" hidden></div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="hls.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
