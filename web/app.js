@@ -77,6 +77,7 @@ const S = {
   m3Search: "",
   msg: "",
   busy: false,
+  sync: { dir: "", onedrive: "", icloud: "" },
 };
 const audio = new Audio();
 audio.preload = "none";
@@ -592,6 +593,17 @@ function viewSettings() {
       ${S.msg ? `<p class="msg">${esc(S.msg)}</p>` : ""}
       <p class="hint">Egyszerre csak egy eszközön szólhat a fiókod: ha máshol is elindítod, az egyik leáll.</p></div>
 
+    <div class="panel glass"><h2>Szinkron több gép között</h2>
+      <p class="hint" style="margin-top:0">Válassz egy felhőmappát (OneDrive vagy iCloud Drive), és a másik gépen ugyanazt. A Rádióim, a sorrend, a kedvenc számok és a téma közös lesz. A DI.FM-kulcsot minden gépen külön kell megadni.</p>
+      ${S.sync.dir ? `<p class="ok">✓ Bekapcsolva: <span class="selectable" style="font-weight:400">${esc(S.sync.dir)}</span></p>
+        <div class="row"><button class="pill glass" data-act="syncpick">Másik mappa</button><button class="pill glass" data-act="syncoff">Kikapcsolás</button></div>`
+      : `<div class="row">
+        ${S.sync.onedrive ? `<button class="pill primary" data-act="syncset" data-dir="${esc(S.sync.onedrive)}">OneDrive</button>` : ""}
+        ${S.sync.icloud ? `<button class="pill ${S.sync.onedrive ? "glass" : "primary"}" data-act="syncset" data-dir="${esc(S.sync.icloud)}">iCloud Drive</button>` : ""}
+        <button class="pill glass" data-act="syncpick">Mappa kiválasztása…</button></div>
+        ${S.sync.onedrive || S.sync.icloud ? `<p class="hint">A gomb a felhőmappádban egy „Hullamhossz” nevű almappát használ.</p>` : ""}`}
+    </div>
+
     <div class="panel glass"><h2>Saját linkek (rádió és videó)</h2>
       <p class="hint" style="margin-top:0">txt, m3u, m3u8 vagy pls fájlból, vagy szövegként bemásolva. A rádiók a Rádióim közé, a videók a Videó oldalra kerülnek.</p>
       <div class="row"><button class="pill glass" data-act="importfile">Importálás fájlból</button>
@@ -667,6 +679,34 @@ function addImported(list) {
   }
   save();
   toast((list || []).length ? `${(list || []).length} csatorna: ${added} új, ${skipped} már megvolt.` : "Nem találtam linket.");
+  renderView();
+}
+function applySync(st) {
+  if (!st || st.error) { toast((st && st.error) || "Nem sikerült bekapcsolni a szinkront."); return; }
+  S.channels = st.channels || [];
+  S.tracks = st.tracks || [];
+  S.settings = Object.assign(S.settings, st.settings || {});
+  S.sync = st.sync || S.sync;
+  applyTheme();
+  const m = st.merged || {};
+  toast(m.fromOther ? `Szinkron bekapcsolva. A mappában már volt ${m.fromOther} csatorna, összefésültem: most ${m.channels} van.` : "Szinkron bekapcsolva.");
+  renderAll();
+}
+async function syncCheck() {
+  if (!S.sync.dir || dragKey) return;
+  const ch = await api.sync_check();
+  if (!ch) return;
+  if (ch.channels) {
+    S.channels = ch.channels;
+    if (S.current && S.current.kind === "audio") S.list = radios();
+  }
+  if (ch.tracks) S.tracks = ch.tracks;
+  if (ch.settings) {
+    const vol = S.settings.volume;
+    S.settings = Object.assign(S.settings, ch.settings, { volume: vol });
+    applyTheme();
+  }
+  toast("Frissítve a másik gépről");
   renderView();
 }
 async function refreshNowPlaying() {
@@ -783,6 +823,9 @@ async function handleAction(el, e) {
     case "m3live": api.open_window("https://nemzetiarchivum.hu/m3", "M3 – élő adás és műsorújság"); break;
     case "m3open": api.open_window(el.dataset.url, el.dataset.title || "M3"); break;
     case "m3filter": S.m3Filter = el.dataset.f; renderView(); break;
+    case "syncset": applySync(await api.set_sync_dir(el.dataset.dir)); break;
+    case "syncpick": { const dir = await api.pick_sync_folder(); if (dir) applySync(await api.set_sync_dir(dir)); break; }
+    case "syncoff": S.sync = await api.disable_sync(); toast("Szinkron kikapcsolva. Az adataid ezen a gépen megmaradtak."); renderView(); break;
     case "layout": S.settings.layout = el.dataset.layout; api.save_settings({ layout: S.settings.layout }); renderView(); break;
   }
 }
@@ -909,6 +952,7 @@ async function init(apiObj) {
   S.channels = st.channels || [];
   S.catalog = st.catalog || [];
   S.tracks = st.tracks || [];
+  S.sync = st.sync || S.sync;
   $("#ver").textContent = "v" + st.version;
   audio.volume = S.settings.volume;
   applyTheme();
@@ -919,6 +963,7 @@ async function init(apiObj) {
   setInterval(pollTrack, 10000);
   setInterval(refreshNowPlaying, 30000);
   setInterval(tick, 1000);
+  setInterval(syncCheck, 10000);
 }
 window.addEventListener("pywebviewready", () => init(window.pywebview.api));
 // Böngészőben megnyitva (tesztelés): a mock.js ad próbaadatokat.

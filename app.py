@@ -23,7 +23,7 @@ except Exception:  # ha nincs, a kulcs a beállításfájlba kerül
     keyring = None
 
 APP_NAME = "Hullamhossz"
-VERSION = "0.2"
+VERSION = "0.3"
 UA = "Mozilla/5.0 (Windows NT 10.0) Hullamhossz"
 DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / APP_NAME
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -284,45 +284,236 @@ class IcyWatcher:
 # A felület által hívható függvények (window.pywebview.api.*)
 # ---------------------------------------------------------------------------
 
+SYNC_FILES = {"channels": "csatornak.json", "tracks": "kedvenc_szamok.json", "shared": "kozos_beallitasok.json"}
+SHARED_KEYS = ("theme", "layout", "enabled")
+DEFAULT_SETTINGS = {
+    "theme": "aurora",
+    "enabled": ["di", "radiotunes", "zenradio", "classicalradio"],
+    "volume": 0.8,
+    "layout": "grid",
+}
+
+
+def load_path(path, default):
+    try:
+        return json.loads(Path(path).read_text("utf-8"))
+    except Exception:
+        return default
+
+
+def save_path(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), "utf-8")
+    tmp.replace(path)
+
+
+def channel_key(c):
+    if c.get("network"):
+        return f"{c['network']}:{c.get('aaID')}"
+    return (c.get("url") or "").lower()
+
+
+def track_key(t):
+    return ((t.get("artist") or "").lower(), (t.get("title") or "").lower())
+
+
+def merge_unique(first, second, key):
+    seen = {key(x) for x in first}
+    return list(first) + [x for x in second if key(x) not in seen]
+
+
+def file_dialog_kind(name):
+    """pywebview 5 és 6 is jó legyen (a konstansok neve változott)."""
+    dialogs = getattr(webview, "FileDialog", None)
+    if dialogs is not None:
+        return getattr(dialogs, name)
+    return getattr(webview, f"{name}_DIALOG")
+
+
 class Api:
     def __init__(self):
         self._icy = IcyWatcher()
         self._stream_cache = {}
         self._lookup_cache = {}
-        self._window = None
+        self._mtimes = {}
+
+    # --- szinkronmappa ----------------------------------------------------
+
+    def _sync_dir(self):
+        d = read_json("beallitasok.json", {}).get("sync_dir") or ""
+        return Path(d) if d else None
+
+    def _sync_path(self, kind):
+        d = self._sync_dir()
+        return d / SYNC_FILES[kind] if d else None
+
+    def _mtime(self, path):
+        try:
+            return path.stat().st_mtime
+        except Exception:
+            return 0
+
+    def _load(self, kind, default):
+        """A szinkronmappából olvas, ha van; különben a gép saját mappájából."""
+        sp = self._sync_path(kind)
+        if sp and sp.exists():
+            self._mtimes[kind] = self._mtime(sp)
+            return load_path(sp, default)
+        if kind == "shared":
+            local = read_json("beallitasok.json", {})
+            return {k: local[k] for k in SHARED_KEYS if k in local}
+        return read_json(SYNC_FILES[kind], default)
+
+    def _save(self, kind, data):
+        """Mindig ment a gép saját mappájába is, és ha be van kapcsolva, a szinkronmappába."""
+        if kind == "shared":
+            local = read_json("beallitasok.json", {})
+            local.update(data)
+            write_json("beallitasok.json", local)
+        else:
+            write_json(SYNC_FILES[kind], data)
+        sp = self._sync_path(kind)
+        if sp:
+            try:
+                save_path(sp, data)
+                self._mtimes[kind] = self._mtime(sp)
+            except Exception:
+                pass
+
+    def _sync_info(self):
+        d = self._sync_dir()
+        onedrive = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer") or ""
+        icloud = Path.home() / "iCloudDrive"
+        return {
+            "dir": str(d) if d else "",
+            "onedrive": str(Path(onedrive) / "Hullamhossz") if onedrive and Path(onedrive).exists() else "",
+            "icloud": str(icloud / "Hullamhossz") if icloud.exists() else "",
+        }
 
     # --- állapot ---------------------------------------------------------
 
+    def _settings(self):
+        settings = dict(DEFAULT_SETTINGS)
+        local = read_json("beallitasok.json", {})
+        settings.update({k: local[k] for k in DEFAULT_SETTINGS if k in local})
+        shared = self._load("shared", {})
+        if isinstance(shared, dict):
+            settings.update({k: shared[k] for k in SHARED_KEYS if k in shared})
+        return settings
+
     def get_state(self):
-        settings = read_json("beallitasok.json", {})
         return {
             "version": VERSION,
             "networks": NETWORKS,
-            "settings": {
-                "theme": settings.get("theme", "aurora"),
-                "enabled": settings.get("enabled", ["di", "radiotunes", "zenradio", "classicalradio"]),
-                "volume": settings.get("volume", 0.8),
-                "layout": settings.get("layout", "grid"),
-            },
+            "settings": self._settings(),
             "hasKey": bool(self._get_key()),
-            "channels": read_json("csatornak.json", []),
+            "channels": self._load("channels", []),
             "catalog": read_json("katalogus.json", []),
-            "tracks": read_json("kedvenc_szamok.json", []),
+            "tracks": self._load("tracks", []),
+            "sync": self._sync_info(),
         }
 
     def save_settings(self, settings):
-        current = read_json("beallitasok.json", {})
-        current.update(settings or {})
-        write_json("beallitasok.json", current)
+        settings = settings or {}
+        shared = {k: v for k, v in settings.items() if k in SHARED_KEYS}
+        local_only = {k: v for k, v in settings.items() if k not in SHARED_KEYS}
+        if local_only:
+            current = read_json("beallitasok.json", {})
+            current.update(local_only)
+            write_json("beallitasok.json", current)
+        if shared:
+            merged = self._load("shared", {})
+            if not isinstance(merged, dict):
+                merged = {}
+            merged.update(shared)
+            self._save("shared", merged)
         return True
 
     def save_channels(self, channels):
-        write_json("csatornak.json", channels or [])
+        self._save("channels", channels or [])
         return True
 
     def save_tracks(self, tracks):
-        write_json("kedvenc_szamok.json", tracks or [])
+        self._save("tracks", tracks or [])
         return True
+
+    def pick_sync_folder(self):
+        window = webview.windows[0]
+        result = window.create_file_dialog(file_dialog_kind("FOLDER"))
+        if not result:
+            return ""
+        path = result[0] if isinstance(result, (list, tuple)) else result
+        return str(path)
+
+    def set_sync_dir(self, path):
+        """Bekapcsolja a szinkront: összefésüli a gép adatait a mappában lévőkkel."""
+        if not path:
+            return {"error": "Nincs kiválasztva mappa."}
+        target = Path(path)
+        if not target.name.lower().startswith("hullamhossz"):
+            target = target / "Hullamhossz"
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except Exception as exc:
+            return {"error": f"A mappát nem sikerült létrehozni: {exc}"}
+
+        local_channels = read_json(SYNC_FILES["channels"], [])
+        local_tracks = read_json(SYNC_FILES["tracks"], [])
+        local_settings = read_json("beallitasok.json", {})
+        local_shared = {k: local_settings[k] for k in SHARED_KEYS if k in local_settings}
+
+        remote_channels = load_path(target / SYNC_FILES["channels"], None)
+        remote_tracks = load_path(target / SYNC_FILES["tracks"], None)
+        remote_shared = load_path(target / SYNC_FILES["shared"], None)
+
+        channels = merge_unique(remote_channels, local_channels, channel_key) if remote_channels is not None else local_channels
+        tracks = merge_unique(remote_tracks, local_tracks, track_key) if remote_tracks is not None else local_tracks
+        shared = remote_shared if isinstance(remote_shared, dict) and remote_shared else local_shared
+
+        local_settings["sync_dir"] = str(target)
+        write_json("beallitasok.json", local_settings)
+        self._save("channels", channels)
+        self._save("tracks", tracks)
+        self._save("shared", shared)
+        state = self.get_state()
+        state["merged"] = {
+            "channels": len(channels),
+            "tracks": len(tracks),
+            "fromOther": (len(remote_channels) if remote_channels else 0),
+        }
+        return state
+
+    def disable_sync(self):
+        settings = read_json("beallitasok.json", {})
+        settings.pop("sync_dir", None)
+        write_json("beallitasok.json", settings)
+        self._mtimes.clear()
+        return self._sync_info()
+
+    def sync_check(self):
+        """Változott-e valami a szinkronmappában (a másik gépről)?"""
+        if not self._sync_dir():
+            return None
+        changed = {}
+        for kind, default in (("channels", []), ("tracks", []), ("shared", {})):
+            sp = self._sync_path(kind)
+            if not sp or not sp.exists():
+                continue
+            mtime = self._mtime(sp)
+            if mtime and mtime != self._mtimes.get(kind):
+                data = load_path(sp, None)
+                if data is None:
+                    continue  # épp írja a felhő, majd legközelebb
+                self._mtimes[kind] = mtime
+                if kind == "shared":
+                    write_json("beallitasok.json", {**read_json("beallitasok.json", {}), **data})
+                    changed["settings"] = self._settings()
+                else:
+                    write_json(SYNC_FILES[kind], data)
+                    changed[kind] = data
+        return changed or None
 
     # --- DI.FM kulcs -----------------------------------------------------
 
@@ -547,7 +738,7 @@ class Api:
     def import_file(self):
         window = webview.windows[0]
         paths = window.create_file_dialog(
-            webview.OPEN_DIALOG, allow_multiple=True,
+            file_dialog_kind("OPEN"), allow_multiple=True,
             file_types=("Lejátszási listák (*.txt;*.m3u;*.m3u8;*.pls)", "Minden fájl (*.*)"),
         )
         if not paths:
@@ -569,7 +760,7 @@ class Api:
 
     def export_text(self, text):
         window = webview.windows[0]
-        path = window.create_file_dialog(webview.SAVE_DIALOG, save_filename="hullamhossz_csatornak.txt")
+        path = window.create_file_dialog(file_dialog_kind("SAVE"), save_filename="hullamhossz_csatornak.txt")
         if not path:
             return False
         if isinstance(path, (list, tuple)):

@@ -14,11 +14,17 @@ Python (pywebview) + HTML/CSS felület a Windows beépített Edge-motorjában.
 - **Videó:** m3u / m3u8 (IPTV) listák, HLS és mp4, teljes képernyő
 - **M3:** élő adás és műsorújság külön ablakban, friss feltöltések kereséssel
 - **Három téma:** Aurora, Jégüveg, Bakelit
+- **Időszámláló** (hol tart a szám, mennyi van hátra), **kártyás vagy sávos nézet**, **húzással rendezés**
+- **Szinkron több gép között** egy OneDrive vagy iCloud Drive mappán keresztül (Beállítások → Szinkron)
 - **Billentyűk:** Szóköz = lejátszás/szünet, Ctrl+→ / Ctrl+← = következő/előző csatorna, Esc = bezárás;
   a billentyűzet média gombjai és a Windows hangerő-panelje is működhet
 
-A DI.FM-kulcs a Windows Hitelesítőadat-kezelőben tárolódik, a beállítások és a listák itt:
+A DI.FM-kulcs a Windows Hitelesítőadat-kezelőben tárolódik (gépenként külön), a beállítások és a listák itt:
 `%APPDATA%\Hullamhossz`
+
+Szinkron bekapcsolása után a Rádióim, a sorrend, a kedvenc számok és a téma a választott
+felhőmappa `Hullamhossz` almappájába is mentődik; a program 10 másodpercenként megnézi, változott-e
+valami a másik gépen. Az első bekapcsoláskor a gép saját listája összefésülődik azzal, ami a mappában már van.
 
 ## Elkészítés GitHubon
 1. Új tároló, pl. `hullamhossz-windows` → **uploading an existing file** → a mappa teljes tartalma.
